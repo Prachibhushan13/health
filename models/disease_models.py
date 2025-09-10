@@ -183,8 +183,12 @@ class DiseaseDetectionModel:
     
     def load_models(self, load_path):
         """Load trained models"""
+        # Ensure model definitions exist before loading
+        if not self.models:
+            self.create_models()
+        
         # Load traditional ML models
-        for name in self.models.keys():
+        for name in list(self.models.keys()):
             model_path = os.path.join(load_path, f'{name}.pkl')
             if os.path.exists(model_path):
                 self.models[name] = joblib.load(model_path)
@@ -246,4 +250,6 @@ class MultiDiseaseDetector:
             load_path = os.path.join(base_path, disease)
             if os.path.exists(load_path):
                 self.disease_models[disease] = DiseaseDetectionModel(disease)
+                # Ensure model definitions exist before loading
+                self.disease_models[disease].create_models()
                 self.disease_models[disease].load_models(load_path)

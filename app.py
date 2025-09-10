@@ -16,7 +16,8 @@ sys.path.append('utils')
 sys.path.append('models')
 
 from utils.data_processor import MedicalDataProcessor
-from models.disease_models import MultiDiseaseDetector
+from utils.model_prep import ensure_models_ready
+from models.demo_models import DemoDiseaseDetector
 
 # Page configuration
 st.set_page_config(
@@ -61,9 +62,10 @@ st.markdown("""
 class MedicalDetectionApp:
     def __init__(self):
         self.data_processor = MedicalDataProcessor()
-        self.disease_detector = MultiDiseaseDetector()
+        self.disease_detector = ensure_models_ready()
         self.uploaded_files = {}
         self.processed_data = {}
+        self.demo_detector = DemoDiseaseDetector()
         
     def main(self):
         # Header
@@ -200,7 +202,7 @@ class MedicalDetectionApp:
                     # Preview image
                     if image_file.type in ['image/png', 'image/jpeg', 'image/jpg']:
                         image = Image.open(image_file)
-                        st.image(image, caption="Uploaded Image", use_column_width=True)
+                        st.image(image, caption="Uploaded Image", use_container_width=True)
             
             with col2:
                 st.markdown("### 🧪 Laboratory Results")
@@ -340,7 +342,20 @@ class MedicalDetectionApp:
             if 'image' in self.processed_data:
                 st.markdown("**Medical Image:** ✅ Processed")
                 image_data = self.processed_data['image']
-                st.image(image_data, caption="Processed Image", use_column_width=True)
+                st.image(image_data, caption="Processed Image", use_container_width=True)
+                # Simple image analysis
+                try:
+                    mean_intensity = float(image_data.mean())
+                    edge_map = cv2.Canny((image_data * 255).astype('uint8'), 50, 150)
+                    edge_density = float(edge_map.mean() / 255.0)
+                    st.metric("Mean Intensity", f"{mean_intensity:.3f}")
+                    st.metric("Edge Density", f"{edge_density:.3f}")
+                    self.processed_data['image_features'] = {
+                        'mean_intensity': mean_intensity,
+                        'edge_density': edge_density
+                    }
+                except Exception as _:
+                    pass
             
             if 'lab' in self.processed_data:
                 st.markdown("**Lab Results:** ✅ Processed")
@@ -386,26 +401,42 @@ class MedicalDetectionApp:
         
         # Disease detection
         st.markdown("### 🏥 Disease Detection")
-        
-        if st.button("🔍 Run Disease Detection", type="primary", use_container_width=True):
-            if 'combined_features' in self.processed_data:
+        # Auto-run detection when features are present
+        if 'combined_features' in self.processed_data:
+            if 'predictions' not in self.processed_data:
                 self.run_disease_detection()
                 st.session_state.current_page = 'results'
                 st.rerun()
-            else:
-                st.error("Features not ready. Please process data first.")
+        else:
+            st.info("Prepare features to run disease detection automatically.")
     
     def run_disease_detection(self):
         """Run disease detection on processed data"""
         try:
             # Initialize models (in real app, these would be pre-trained)
-            self.disease_detector.initialize_models()
+            # ensure_models_ready already returns loaded or fallback
             
             # Get features
             features = self.processed_data['combined_features']
             
             # Run predictions
             predictions = self.disease_detector.predict_all_diseases(features)
+
+            # If predictions contain None due to missing models, use demo based on raw inputs
+            if not predictions or any(v is None for v in predictions.values()):
+                image_feats = self.processed_data.get('image_features')
+                lab = None
+                if 'lab' in self.processed_data and hasattr(self.processed_data['lab'], 'to_dict'):
+                    try:
+                        lab = self.processed_data['lab'].to_dict('records')[0]
+                    except Exception:
+                        lab = None
+                demo = None
+                if 'demographics' in self.processed_data:
+                    demo = self.processed_data['demographics']
+                predictions = self.demo_detector.predict_all_diseases_from_raw(
+                    image_feats, lab, demo
+                )
             
             # Store results
             self.processed_data['predictions'] = predictions

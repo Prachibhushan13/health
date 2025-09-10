@@ -16,6 +16,8 @@ sys.path.append('models')
 
 from utils.data_processor import MedicalDataProcessor
 from models.disease_models import MultiDiseaseDetector
+from utils.model_prep import ensure_models_ready
+from models.demo_models import DemoDiseaseDetector
 
 def create_sample_patient():
     """Create a sample patient for demonstration"""
@@ -101,11 +103,22 @@ def run_disease_detection_demo():
     # Step 4: Initialize and run disease detection
     print("\n🤖 Running disease detection...")
     
-    disease_detector = MultiDiseaseDetector()
-    disease_detector.initialize_models()
+    # Use pretrained models when available; otherwise demo fallback
+    disease_detector = ensure_models_ready()
+    demo_fallback = DemoDiseaseDetector()
     
     # Get predictions
-    predictions = disease_detector.predict_all_diseases(combined_features)
+    try:
+        predictions = disease_detector.predict_all_diseases(combined_features)
+    except Exception:
+        predictions = None
+    if not predictions or any(v is None for v in predictions.items() if isinstance(predictions, dict)):
+        # Build raw dicts for demo predictor
+        predictions = demo_fallback.predict_all_diseases_from_raw(
+            image_features=None,
+            lab=lab_results,
+            demo=demographics
+        )
     
     # Step 5: Display results
     print("\n📊 Disease Detection Results:")
@@ -250,8 +263,8 @@ def run_comparison_demo():
     
     # Initialize data processor
     data_processor = MedicalDataProcessor()
-    disease_detector = MultiDiseaseDetector()
-    disease_detector.initialize_models()
+    disease_detector = ensure_models_ready()
+    demo_fallback = DemoDiseaseDetector()
     
     comparison_results = []
     
@@ -270,7 +283,16 @@ def run_comparison_demo():
         )
         
         # Get predictions
-        predictions = disease_detector.predict_all_diseases(combined_features)
+        try:
+            predictions = disease_detector.predict_all_diseases(combined_features)
+        except Exception:
+            predictions = None
+        if not predictions or any(v is None for v in predictions.items() if isinstance(predictions, dict)):
+            predictions = demo_fallback.predict_all_diseases_from_raw(
+                image_features=None,
+                lab=patient['lab_results'],
+                demo=patient['demographics']
+            )
         
         # Store results
         patient_results = {'Patient': patient['name']}

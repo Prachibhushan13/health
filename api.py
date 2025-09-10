@@ -15,7 +15,8 @@ sys.path.append('utils')
 sys.path.append('models')
 
 from utils.data_processor import MedicalDataProcessor
-from models.disease_models import MultiDiseaseDetector
+from utils.model_prep import ensure_models_ready
+from models.demo_models import DemoDiseaseDetector
 
 # Initialize FastAPI app
 app = FastAPI(
@@ -33,9 +34,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Initialize components
+# Initialize components with pretrained models auto-load
 data_processor = MedicalDataProcessor()
-disease_detector = MultiDiseaseDetector()
+disease_detector = ensure_models_ready()
+demo_detector = DemoDiseaseDetector()
 
 # Pydantic models for request/response
 class PatientDemographics(BaseModel):
@@ -140,9 +142,31 @@ async def predict_diseases(request: DiseasePredictionRequest):
             processed_image, processed_lab, processed_demo
         )
         
-        # Initialize models and predict
-        disease_detector.initialize_models()
-        predictions = disease_detector.predict_all_diseases(combined_features)
+        # Predict with pretrained; fallback to demo if needed
+        try:
+            predictions = disease_detector.predict_all_diseases(combined_features)
+        except Exception:
+            predictions = None
+        if not predictions or any(v is None for v in predictions.values()):
+            # Build raw dicts for demo predictor
+            image_feats = None
+            if processed_image is not None:
+                mean_intensity = float(processed_image.mean())
+                import cv2 as _cv2
+                edge_map = _cv2.Canny((processed_image * 255).astype('uint8'), 50, 150)
+                edge_density = float(edge_map.mean() / 255.0)
+                image_feats = {
+                    'mean_intensity': mean_intensity,
+                    'edge_density': edge_density
+                }
+            lab_dict = None
+            if processed_lab is not None:
+                try:
+                    lab_dict = processed_lab.to_dict('records')[0]
+                except Exception:
+                    lab_dict = None
+            demo_dict = request.demographics.dict() if request and request.demographics else None
+            predictions = demo_detector.predict_all_diseases_from_raw(image_feats, lab_dict, demo_dict)
         
         # Process results
         risk_levels = {}
